@@ -13,6 +13,7 @@
     "check": "npm run typecheck && npm run lint && npm test -- --run"
   },
   "dependencies": {
+    "@ai-sdk/google": "^3.0.152",
     "@base-ui/react": "^1.5.0",
     "@vercel/analytics": "1.6.1",
     "ai": "^6.0.341",

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { EVAL_QUESTIONS } from '@/src/data/eval-questions'
 import { answerQuestion } from '@/src/lib/answer'
-import { scoreEvaluation } from '@/src/lib/evaluation'
+import { scoreEvaluation, summarizeAiEvaluation } from '@/src/lib/evaluation'
 import { rateLimit, recordServerError, sanitizedErrorResponse } from '@/src/lib/http'
 
 export const runtime = 'nodejs'
@@ -31,12 +31,15 @@ export async function POST(request: Request) {
   try {
     const results = []
     for (const mode of parsed.data.modes) {
-      for (const question of EVAL_QUESTIONS) {
+      for (const [index, question] of EVAL_QUESTIONS.entries()) {
+        if (mode === 'ai' && index > 0) await new Promise((resolve) => setTimeout(resolve, 4_000))
         const response = await answerQuestion(question.question, mode)
-        results.push({ id: question.id, mode, expectedStatus: question.expectedStatus, response, score: scoreEvaluation(question, response) })
+        const score = scoreEvaluation(question, response)
+        results.push({ id: question.id, mode, expectedStatus: question.expectedStatus, response, score: mode === 'ai' && response.aiOutcome?.answerSource !== 'ai' ? { ...score, pass: false } : score })
       }
     }
-    return NextResponse.json({ results })
+    const aiResults = results.filter((result) => result.mode === 'ai')
+    return NextResponse.json({ results, aiSummary: summarizeAiEvaluation(aiResults), providerName: aiResults.find((result) => result.response.aiOutcome)?.response.aiOutcome?.providerName ?? null, modelId: aiResults.find((result) => result.response.aiOutcome)?.response.aiOutcome?.modelId ?? null })
   } catch (error) {
     return sanitizedErrorResponse(error, '/api/evaluation')
   }

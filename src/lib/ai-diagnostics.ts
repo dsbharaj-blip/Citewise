@@ -1,50 +1,42 @@
 import { recordServerError } from './http'
+import type { AiReasonCode } from './types'
 
 export type AiFailureStage = 'generation' | 'claim_verification'
-export type AiFailureCategory =
-  | 'authentication'
-  | 'authorization'
-  | 'rate_limited'
-  | 'timeout'
-  | 'network'
-  | 'provider_unavailable'
-  | 'provider_request'
-  | 'invalid_output'
-  | 'unknown'
+type AiErrorDetails = { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown; lastError?: unknown; errors?: unknown[] }
 
-type AiErrorDetails = {
-  name?: unknown
-  code?: unknown
-  status?: unknown
-  statusCode?: unknown
-}
-
-export function classifyAiFailure(error: unknown): AiFailureCategory {
-  if (!error || typeof error !== 'object') return 'unknown'
-
+function findProviderHttpStatus(error: unknown, seen: Set<object>): number | undefined {
+  if (!error || typeof error !== 'object' || seen.has(error)) return undefined
+  seen.add(error)
   const details = error as AiErrorDetails
-  const status = typeof details.statusCode === 'number'
-    ? details.statusCode
-    : typeof details.status === 'number'
-      ? details.status
-      : undefined
-
-  if (status === 401) return 'authentication'
-  if (status === 403) return 'authorization'
-  if (status === 429) return 'rate_limited'
-  if (status === 408 || status === 504) return 'timeout'
-  if (status !== undefined && status >= 500) return 'provider_unavailable'
-
-  if (details.name === 'AbortError' || details.name === 'TimeoutError' || details.code === 'ETIMEDOUT' || details.code === 'ESOCKETTIMEDOUT') return 'timeout'
-  if (details.code === 'ECONNRESET' || details.code === 'ENOTFOUND' || details.code === 'ECONNREFUSED') return 'network'
-  if (details.name === 'NoObjectGeneratedError' || details.name === 'AI_NoObjectGeneratedError' || details.name === 'JSONParseError' || details.name === 'AI_JSONParseError') return 'invalid_output'
-  if (details.name === 'APICallError' || details.name === 'AI_APICallError') return 'provider_request'
-
-  return 'unknown'
+  const candidate = typeof details.statusCode === 'number' ? details.statusCode : details.status
+  if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) return candidate
+  if (details.code === 'UNAVAILABLE') return 503
+  const nestedErrors = [details.lastError, details.cause, ...(details.errors ?? [])]
+  for (const nestedError of nestedErrors) {
+    const status = findProviderHttpStatus(nestedError, seen)
+    if (status) return status
+  }
+  return undefined
 }
 
-export function recordAiFailure(stage: AiFailureStage, attempt: number, error: unknown) {
-  const category = classifyAiFailure(error)
-  recordServerError('/api/ask', 502, `Grounded AI ${stage} failure (${category}), attempt ${attempt} of 2`)
-  console.error('[Grounded AI failure]', { stage, category, attempt, totalAttempts: 2 })
+export function getProviderHttpStatus(error: unknown): number | undefined {
+  return findProviderHttpStatus(error, new Set())
+}
+
+export function classifyAiFailure(error: unknown): AiReasonCode {
+  if (error && typeof error === 'object') {
+    const details = error as AiErrorDetails
+    const status = getProviderHttpStatus(error)
+    if (status === 408 || status === 504 || details.name === 'AbortError' || details.name === 'TimeoutError' || details.code === 'ETIMEDOUT' || details.code === 'ESOCKETTIMEDOUT') return 'ai_timeout'
+    if (details.name === 'NoObjectGeneratedError' || details.name === 'AI_NoObjectGeneratedError' || details.name === 'JSONParseError' || details.name === 'AI_JSONParseError') return 'ai_invalid_output'
+    if (status === 429) return 'ai_rate_limited'
+    if (status === 503) return 'ai_provider_unavailable'
+  }
+  return 'ai_provider_error'
+}
+
+export function recordAiFailure(stage: AiFailureStage, attempt: number, reasonCode: AiReasonCode, httpStatus?: number) {
+  const status = httpStatus ? ` HTTP ${httpStatus}` : ''
+  recordServerError('/api/ask', 502, `Grounded AI ${stage} failure (${reasonCode}${status}), after ${attempt} retries`)
+  console.error('[Grounded AI failure]', { stage, reasonCode, ...(httpStatus ? { httpStatus } : {}), attempt })
 }

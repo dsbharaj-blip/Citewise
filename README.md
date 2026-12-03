@@ -8,7 +8,7 @@ Every registered page is published by the U.S. Securities and Exchange Commissio
 
 ## Grounding and verification
 
-Retrieval uses BM25 keyword ranking over verbatim chunks. A relevance and query coverage gate returns a not-covered state before optional AI generation. Extractive mode shows matching sentences verbatim. Grounded AI mode uses Vercel AI Gateway. Deployed Vercel Functions authenticate through project OIDC without a user-supplied provider API key; local runtimes without OIDC fall back to verified extractive answers. Model claims are validated against retrieved chunk IDs, exact normalized quotes, and numeric consistency; source URLs always come from the fixed registry. Automated quote verification cannot prove logical entailment.
+Retrieval uses BM25 keyword ranking over verbatim chunks. A relevance and query coverage gate returns a not-covered state before optional AI generation. Extractive mode shows matching sentences verbatim. Grounded AI uses the configured provider: Google Gemini when `LLM_PROVIDER=google`, or Vercel AI Gateway when `LLM_PROVIDER=gateway` (the default). AI output is displayed only if every claim passes retrieved chunk, exact quote, and number verification; otherwise Citewise shows verified extracts. Free-tier models can be busy or rate limited, so transient failures are retried and may fall back to an extractive answer. Fallback answers are never counted as AI results. Source URLs always come from the fixed registry. Automated quote verification cannot prove logical entailment.
 
 ## Run locally
 
@@ -19,7 +19,7 @@ pnpm install
 pnpm dev
 ```
 
-Copy `.env.example` to `.env.local` only when changing optional settings. Deployed Vercel Functions use managed OIDC for the AI Gateway; no provider API key is needed. If the current runtime lacks OIDC, the app falls back to verified extractive answers. `LLM_MODEL` can override the current default `openai/gpt-4.1-mini`. Configure `MIN_SCORE` and `MIN_COVERAGE` to tune abstention (defaults 2.0 and 0.5). Never place secrets in client code or public-prefixed variables.
+Copy `.env.example` to `.env.local` only when changing optional settings. For Gemini, set `LLM_PROVIDER=google`, `GOOGLE_GENERATIVE_AI_API_KEY`, and a plain Gemini model id in `LLM_MODEL`; `LLM_FALLBACK_MODEL` is an optional one-shot fallback after 429/503 retries. The default `LLM_PROVIDER=gateway` preserves the Vercel AI Gateway path and its managed OIDC support; set `AI_GATEWAY_API_KEY` only for runtimes without OIDC. Configure `MIN_SCORE` and `MIN_COVERAGE` to tune abstention (defaults 2.0 and 0.5). Never place secrets in client code or public-prefixed variables.
 
 ## Evaluation
 
