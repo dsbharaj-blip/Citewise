@@ -1,0 +1,43 @@
+import { NextResponse } from 'next/server'
+import { z } from 'zod'
+import { EVAL_QUESTIONS } from '@/src/data/eval-questions'
+import { answerQuestion } from '@/src/lib/answer'
+import { scoreEvaluation } from '@/src/lib/evaluation'
+import { rateLimit, recordServerError, sanitizedErrorResponse } from '@/src/lib/http'
+
+export const runtime = 'nodejs'
+export const maxDuration = 300
+
+const evaluationRequest = z.object({
+  modes: z.array(z.enum(['extractive', 'ai'])).min(1).max(2).refine((modes) => new Set(modes).size === modes.length),
+})
+
+export async function POST(request: Request) {
+  if (!rateLimit(request)) {
+    recordServerError('/api/evaluation', 429, 'Evaluation rate limit exceeded')
+    return NextResponse.json({ error: 'Too many evaluation runs. Please wait a minute and try again.' }, { status: 429 })
+  }
+
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return NextResponse.json({ error: 'Please send a valid evaluation request.' }, { status: 400 })
+  }
+
+  const parsed = evaluationRequest.safeParse(body)
+  if (!parsed.success) return NextResponse.json({ error: 'Choose one or both supported evaluation modes.' }, { status: 400 })
+
+  try {
+    const results = []
+    for (const mode of parsed.data.modes) {
+      for (const question of EVAL_QUESTIONS) {
+        const response = await answerQuestion(question.question, mode)
+        results.push({ id: question.id, mode, expectedStatus: question.expectedStatus, response, score: scoreEvaluation(question, response) })
+      }
+    }
+    return NextResponse.json({ results })
+  } catch (error) {
+    return sanitizedErrorResponse(error, '/api/evaluation')
+  }
+}

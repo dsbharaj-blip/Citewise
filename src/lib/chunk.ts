@@ -52,20 +52,45 @@ export function chunkDocument(document: DocumentRecord): Chunk[] {
       continue
     }
     const sentences = [...sectionText.matchAll(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g)]
+    const segments = sentences.flatMap((sentence) => {
+      const sentenceStart = sentence.index ?? 0
+      const sentenceWords = [...sentence[0].matchAll(/\S+/g)]
+      if (sentenceWords.length <= 160) return [{ start: sentenceStart, end: sentenceStart + sentence[0].length, wordCount: sentenceWords.length }]
+      const parts: Array<{ start: number; end: number; wordCount: number }> = []
+      for (let wordIndex = 0; wordIndex < sentenceWords.length; wordIndex += 160) {
+        const firstWord = sentenceWords[wordIndex]
+        const lastWord = sentenceWords[Math.min(wordIndex + 159, sentenceWords.length - 1)]
+        parts.push({ start: sentenceStart + (firstWord.index ?? 0), end: sentenceStart + (lastWord.index ?? 0) + lastWord[0].length, wordCount: Math.min(160, sentenceWords.length - wordIndex) })
+      }
+      return parts
+    })
+    const groups: Array<{ from: number; to: number; wordCount: number }> = []
     let from = 0
-    while (from < sentences.length) {
+    while (from < segments.length) {
       let to = from
       let count = 0
-      while (to < sentences.length && count + words(sentences[to][0]).length <= 200) {
-        count += words(sentences[to][0]).length
+      while (to < segments.length && count + segments[to].wordCount <= 160) {
+        count += segments[to].wordCount
         to++
       }
-      if (to === from) to++
-      const start = section.start + (sentences[from].index ?? 0)
-      const end = section.start + (sentences[to - 1].index ?? 0) + sentences[to - 1][0].length
+      if (to === from) {
+        count = segments[to].wordCount
+        to++
+      }
+      groups.push({ from, to, wordCount: count })
+      from = to
+    }
+    const lastGroup = groups.at(-1)
+    const previousGroup = groups.at(-2)
+    if (lastGroup && previousGroup && lastGroup.wordCount < 60 && previousGroup.wordCount + lastGroup.wordCount <= 220) {
+      previousGroup.to = lastGroup.to
+      previousGroup.wordCount += lastGroup.wordCount
+      groups.pop()
+    }
+    for (const group of groups) {
+      const start = section.start + segments[group.from].start
+      const end = section.start + segments[group.to - 1].end
       appendChunk(start, end, section.path)
-      if (to >= sentences.length) break
-      from = Math.max(from + 1, to - 1)
     }
   }
   return result

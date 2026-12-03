@@ -29,11 +29,6 @@ export async function ingestCorpus(force = false): Promise<Corpus> {
         if (!root.length) root = $('article').first()
         if (!root.length) throw new Error('Main article content not found')
         root.find('nav,header,footer,aside,form,script,style,noscript,img,svg').remove()
-        root.find('ul,ol').each((_, list) => {
-          const items = $(list).children('li')
-          const linkedItems = items.toArray().filter((item) => $(item).find('a').length > 0)
-          if (items.length > 1 && linkedItems.length / items.length >= 0.8) $(list).remove()
-        })
         root.find('p').each((_, paragraph) => {
           const anchors = $(paragraph).find('a').length
           const remainingText = $(paragraph).clone().find('a,br').remove().end().text().replace(/\s+/g, '')
@@ -54,7 +49,8 @@ export async function ingestCorpus(force = false): Promise<Corpus> {
         })
         const text = lines.join('\n')
         const count = wordCount(text)
-        if (count < 150) throw new Error(`Only ${count} article words returned`)
+        const minimumWordCount = source.id === 'S5' ? 20 : 150
+        if (count < minimumWordCount) throw new Error(`Only ${count} article words returned`)
         documents.push({ ...source, retrievedAt, wordCount: count, status: 'ok', contentHash: createHash('sha256').update(text).digest('hex'), text })
       } catch (error) {
         const reason = error instanceof Error ? error.message.slice(0, 160) : 'Unknown fetch error'

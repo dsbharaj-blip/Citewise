@@ -8,7 +8,7 @@ Every registered page is published by the U.S. Securities and Exchange Commissio
 
 ## Grounding and verification
 
-Retrieval uses BM25 keyword ranking over verbatim chunks. A relevance and query coverage gate returns a not-covered state before optional AI generation. Extractive mode shows matching sentences verbatim. Grounded AI mode is optional and only available when `AI_GATEWAY_API_KEY` is configured. Model claims are validated against retrieved chunk IDs, exact normalized quotes, and numeric consistency; source URLs always come from the fixed registry. Automated quote verification cannot prove logical entailment.
+Retrieval uses BM25 keyword ranking over verbatim chunks. A relevance and query coverage gate returns a not-covered state before optional AI generation. Extractive mode shows matching sentences verbatim. Grounded AI mode uses Vercel AI Gateway. Deployed Vercel Functions authenticate through project OIDC without a user-supplied provider API key; local runtimes without OIDC fall back to verified extractive answers. Model claims are validated against retrieved chunk IDs, exact normalized quotes, and numeric consistency; source URLs always come from the fixed registry. Automated quote verification cannot prove logical entailment.
 
 ## Run locally
 
@@ -19,7 +19,7 @@ pnpm install
 pnpm dev
 ```
 
-Copy `.env.example` to `.env.local` as needed. `AI_GATEWAY_API_KEY` is optional; the app works in extractive mode without it. To enable AI mode, create a Vercel AI Gateway key in the Vercel dashboard and add it as a server-side project variable (never a `NEXT_PUBLIC_` variable). `LLM_MODEL` can override the current default `openai/gpt-4.1-mini`. Configure `MIN_SCORE` and `MIN_COVERAGE` to tune abstention (defaults 2.0 and 0.5). Never place secrets in client code or public-prefixed variables.
+Copy `.env.example` to `.env.local` only when changing optional settings. Deployed Vercel Functions use managed OIDC for the AI Gateway; no provider API key is needed. If the current runtime lacks OIDC, the app falls back to verified extractive answers. `LLM_MODEL` can override the current default `openai/gpt-4.1-mini`. Configure `MIN_SCORE` and `MIN_COVERAGE` to tune abstention (defaults 2.0 and 0.5). Never place secrets in client code or public-prefixed variables.
 
 ## Evaluation
 
@@ -27,7 +27,7 @@ Open `/evaluation` and run the 20-question suite. The page displays scores only 
 
 ## Debugging and quality checks
 
-Open `/debug` to run checks in groups: A registry/corpus, B retrieval/abstention, C verification/citation integrity, D API/HTTP, E evaluation/performance, and F pages/client health. PASS indicates the check passed; WARN indicates a degraded or quality condition; FAIL is a detected invariant failure; SKIP means an optional check was not requested or configured. Expand a row for details and a suggested fix. The fix-prompt button copies only failures and quality warnings; reports can be downloaded as Markdown or JSON. Run the optional rate-limit burst separately when desired.
+Open `/debug` to run checks in groups: A registry/corpus, B retrieval/abstention, C verification/citation integrity, D API/HTTP, E evaluation/performance, and F pages/client health. PASS indicates the check passed; WARN indicates a degraded or quality condition; FAIL is a detected invariant failure; Expand a row for details and a suggested fix. The fix-prompt button copies only failures and quality warnings; reports can be downloaded as Markdown or JSON. Run all checks to include the isolated rate-limit exercise and grounded-AI verification.
 
 Run the local check suite with:
 
@@ -39,4 +39,4 @@ This runs typecheck, lint, and offline Vitest checks. CI also runs the productio
 
 ## Limitations
 
-Only seven English-language U.S. public pages are indexed. Retrieval is keyword-based, not semantic; paraphrased questions can be missed. This demo does not provide financial advice, live data, or future predictions. AI mode is optional, not used as a source, and its quote checks are not a formal proof that a claim follows from its evidence.
+Only seven English-language U.S. public pages are indexed. Retrieval is keyword-based, not semantic; paraphrased questions can be missed. This demo does not provide financial advice, live data, or future predictions. Grounded AI is optional at the point of use, relies only on retrieved registered passages, and its quote checks are not a formal proof that a claim follows from its evidence. If managed Gateway authentication is unavailable, verified extractive answers remain available.

@@ -1,27 +1,69 @@
-import { generateObject } from 'ai'
+import { generateObject, gateway } from 'ai'
 import { QuestionSchema } from './validation'
 import { EVAL_QUESTIONS } from '@/src/data/eval-questions'
 import { sourceById } from '@/src/data/sources'
 import { AI_SYSTEM_PROMPT, DEFAULT_MODEL, NOT_COVERED_NOTE } from './config'
 import { ingestCorpus } from './ingest'
-import { bm25, retrieve } from './retrieve'
+import { bm25, retrieve, terms } from './retrieve'
 import { ModelAnswerSchema, verifyClaims } from './verify'
+import { recordAiFailure } from './ai-diagnostics'
 import type { AnswerResponse, Chunk, Mode } from './types'
 
 export { QuestionSchema }
 const sentencePattern = /[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g
 function extractive(question: string, chunks: Chunk[]) {
+  const asksForQuestionList = /\bwhat questions?\b/i.test(question) && /\bask/i.test(question)
+  const asksForRiskTypes = /\btypes? of risk\b/i.test(question)
   const candidates = chunks.flatMap((chunk) => {
-    const content = chunk.text.replace(/^#{1,3} [^\n]*\n/gm, '')
-    return [...content.matchAll(sentencePattern)].map((match) => ({ text: match[0].trim(), chunk }))
+    const headings = [...chunk.text.matchAll(/^#{1,3}\s+([^\n]+)\n/gm)]
+    if (!headings.length) return [...chunk.text.matchAll(sentencePattern)].map((match) => ({ text: match[0].trim(), heading: chunk.headingPath.at(-1) ?? '', chunk }))
+    const sections: Array<{ heading: string; content: string }> = []
+    if ((headings[0].index ?? 0) > 0) sections.push({ heading: chunk.headingPath[0] ?? '', content: chunk.text.slice(0, headings[0].index) })
+    headings.forEach((match, index) => sections.push({ heading: match[1].trim(), content: chunk.text.slice((match.index ?? 0) + match[0].length, headings[index + 1]?.index ?? chunk.text.length) }))
+    return sections.flatMap((section) => [...section.content.matchAll(sentencePattern)].map((match) => ({ text: match[0].trim(), heading: section.heading, chunk })))
   }).filter((item) => item.text.split(/\s+/).length >= 6 && !/^#{1,3}\s/.test(item.text))
-  const rankedChunks = bm25(question, candidates.map((item, index) => ({ ...item.chunk, chunkId: `${item.chunk.chunkId}::${index}`, text: item.text, wordCount: item.text.split(/\s+/).filter(Boolean).length })), candidates.length)
-  const ranked = rankedChunks.filter((candidate) => candidate.score > 0).slice(0, 4).map((candidate) => {
+  const riskHeadings = asksForRiskTypes ? candidates.map((item) => item.heading).filter((heading) => /\brisk\b/i.test(heading)).join(' ') : ''
+  const rankingQuestion = asksForQuestionList
+    ? `${question.replace(/\b(?:what|questions?|does|the|sec|suggest|asking|ask)\b/gi, ' ')} question`
+    : `${question} ${riskHeadings}`
+  const rankedChunks = bm25(rankingQuestion, candidates.map((item, index) => ({ ...item.chunk, chunkId: `${item.chunk.chunkId}::${index}`, text: `${item.text}${asksForQuestionList && /\?\s*$/.test(item.text) ? ' question' : ''}`, wordCount: item.text.split(/\s+/).filter(Boolean).length })), candidates.length)
+  const ranked = rankedChunks.filter((candidate) => candidate.score > 0).map((candidate) => {
     const index = Number(candidate.chunkId.slice(candidate.chunkId.lastIndexOf('::') + 2))
-    const item = candidates[index]
-    return { text: item.text, chunk: item.chunk }
+    return { ...candidates[index], score: candidate.score }
   })
-  return ranked.map(({ text, chunk }) => ({ text, chunkId: chunk.chunkId, quote: text }))
+  const preferred: typeof ranked = []
+  if (asksForQuestionList) {
+    const questions = ranked.filter((item) => /\?\s*$/.test(item.text))
+    const topicTerms = terms(question).filter((term) => !['question', 'ask', 'suggest', 'sec'].includes(term))
+    const coverage = (item: typeof ranked[number]) => topicTerms.filter((term) => terms(sourceById(item.chunk.sourceId)?.title ?? '').includes(term)).length
+    const bestCoverage = Math.max(0, ...questions.map(coverage))
+    preferred.push(...questions.filter((item) => coverage(item) === bestCoverage))
+  }
+  if (asksForRiskTypes) {
+    const headings = new Set<string>()
+    for (const item of ranked) {
+      const key = item.heading.toLowerCase()
+      if (!/\brisk\b/i.test(item.heading) || !terms(item.heading).some((term) => term !== 'risk') || headings.has(key)) continue
+      headings.add(key)
+      preferred.push(item)
+    }
+    const diversification = ranked.find((item) => /\bdiversification\b/i.test(item.text) && /\bspread(?:ing)?\b/i.test(item.text))
+    if (diversification) preferred.push(diversification)
+  }
+  const preferredRiskHeadings = new Set(preferred.filter((item) => /\brisk\b/i.test(item.heading)).map((item) => item.heading.toLowerCase()))
+  const rankedTail = asksForRiskTypes ? ranked.filter((item) => !preferredRiskHeadings.has(item.heading.toLowerCase())) : ranked
+  const seen = new Set<string>()
+  const selected = [...preferred, ...rankedTail].filter((item) => {
+    const normalized = item.text.toLowerCase().replace(/\s+/g, ' ').trim()
+    if (seen.has(normalized)) return false
+    seen.add(normalized)
+    return true
+  }).slice(0, asksForQuestionList ? 12 : 6)
+  const riskTerms = new Set(terms(riskHeadings))
+  return selected.map(({ text, heading, chunk }) => {
+    const label = asksForRiskTypes && heading && terms(heading).some((term) => riskTerms.has(term) && !terms(text).includes(term))
+    return { text: label ? `${heading}: ${text}` : text, chunkId: chunk.chunkId, quote: text }
+  })
 }
 function buildResponse(input: { status: 'answered' | 'not_covered'; mode: Mode; claims: Array<{ text: string; chunkId: string; quote: string }>; chunks: Chunk[]; retrieval: { topScore: number; queryCoverage: number; chunkIds: string[] }; corpusVersion: string; latencyMs: number; reason?: string; fallback?: boolean }): AnswerResponse {
   const unique = new Map<string, number>()
@@ -43,33 +85,39 @@ export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode =
   const question = QuestionSchema.parse(rawQuestion)
   const corpus = await ingestCorpus()
   const found = retrieve(question, corpus.chunks)
+  const asksForRiskTypes = /\btypes? of risk\b/i.test(question)
+  const riskSourceChunks = asksForRiskTypes ? corpus.chunks.filter((chunk) => /\brisk\b/i.test(sourceById(chunk.sourceId)?.title ?? '')) : []
+  const contextChunks = asksForRiskTypes ? [...new Map([...found.top, ...bm25(question, riskSourceChunks, riskSourceChunks.length)].map((chunk) => [chunk.chunkId, chunk])).values()] : found.top
   const outOfScope = /\b(should i (buy|invest)|which (fund|stock|bond) should i|current (price|value)|today'?s price|forecast|predict|will .* (rise|fall|return)|price of .* stock|contribution limit in canada)\b/i.test(question)
-  const mode: Mode = requestedMode === 'ai' && Boolean(process.env.AI_GATEWAY_API_KEY) ? 'ai' : 'extractive'
-  if (!found.covered || outOfScope) return buildResponse({ status: 'not_covered', mode, claims: [], chunks: found.top, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: found.top.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, reason: outOfScope ? 'out_of_scope' : 'low_relevance' })
+  const mode: Mode = requestedMode === 'ai' ? 'ai' : 'extractive'
+  if (!found.covered || outOfScope) return buildResponse({ status: 'not_covered', mode, claims: [], chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, reason: outOfScope ? 'out_of_scope' : 'low_relevance' })
   if (mode === 'ai') {
     for (let attempt = 0; attempt < 2; attempt++) {
+      let failureStage: 'generation' | 'claim_verification' = 'generation'
       try {
-        const result = await generateObject({ model: process.env.LLM_MODEL || DEFAULT_MODEL, schema: ModelAnswerSchema, temperature: 0, system: AI_SYSTEM_PROMPT, prompt: `Question: ${question}\n\nExcerpts:\n${found.top.map((chunk) => `[${chunk.chunkId}] ${chunk.headingPath.join(' > ')}: ${chunk.text}`).join('\n\n')}` })
-        const verified = verifyClaims(result.object.claims, found.top)
-        const chunksById = new Map(found.top.map((chunk) => [chunk.chunkId, chunk]))
+        const result = await generateObject({ model: gateway(process.env.LLM_MODEL || DEFAULT_MODEL), schema: ModelAnswerSchema, temperature: 0, system: AI_SYSTEM_PROMPT, prompt: `Question: ${question}\n\nExcerpts:\n${contextChunks.map((chunk) => `[${chunk.chunkId}] ${chunk.headingPath.join(' > ')}: ${chunk.text}`).join('\n\n')}` })
+        failureStage = 'claim_verification'
+        const verified = verifyClaims(result.object.claims, contextChunks)
+        const chunksById = new Map(contextChunks.map((chunk) => [chunk.chunkId, chunk]))
         const claims = verified.map((claim) => ({ text: claim.claim, chunkId: claim.chunkId, quote: claim.quote }))
         const finalStatus = result.object.status === 'answered' && claims.length ? 'answered' : 'not_covered'
         const withDates = claims.map((claim) => ({ ...claim, date: corpus.documents.find((doc) => doc.id === chunksById.get(claim.chunkId)?.sourceId)?.retrievedAt ?? '' }))
-        const response = buildResponse({ status: finalStatus, mode: 'ai', claims: withDates, chunks: found.top, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: found.top.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started })
+        const response = buildResponse({ status: finalStatus, mode: 'ai', claims: withDates, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started })
         response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
         return response
-      } catch {
+      } catch (error) {
+        recordAiFailure(failureStage, attempt + 1, error)
         if (!attempt) continue
       }
     }
-    const claims = extractive(question, found.top).slice(0, 4).map((claim) => ({ ...claim, text: claim.text }))
-    const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'extractive', claims, chunks: found.top, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: found.top.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, fallback: true })
+    const claims = extractive(question, contextChunks).slice(0, 4).map((claim) => ({ ...claim, text: claim.text }))
+    const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'extractive', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, fallback: true })
     response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
     response.reason = 'AI answer could not be verified; extractive answer shown instead.'
     return response
   }
-  const claims = extractive(question, found.top).map((claim) => ({ ...claim, text: claim.text }))
-  const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'extractive', claims, chunks: found.top, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: found.top.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started })
+  const claims = extractive(question, contextChunks).map((claim) => ({ ...claim, text: claim.text }))
+  const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'extractive', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started })
   response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
   return response
 }

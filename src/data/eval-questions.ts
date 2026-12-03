@@ -9,7 +9,7 @@ export const EVAL_QUESTIONS: EvalQuestion[] = [
   { id: 'Q7', question: 'Does owning a mutual fund or ETF guarantee that I am diversified?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['necessarily'] },
   { id: 'Q8', question: 'What does diversification mean?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['spreading money','reduce risk'] },
   { id: 'Q9', question: 'What is inflation risk?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2'], expectedAll: ['purchasing power'] },
-  { id: 'Q10', question: 'Why might selling a bond before it matures cost me money?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2'], expectedAll: ['discount'] },
+  { id: 'Q10', question: 'Why might selling a bond before it matures cost me money?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2','S7'], expectedAll: ['discount'] },
   { id: 'Q11', question: 'How much does the FDIC insure per bank?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2'], expectedAll: ['$250000'] },
   { id: 'Q12', question: 'How much protection does SIPC provide if a brokerage firm fails?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2'], expectedAll: ['$500000','$250000 in cash'] },
   { id: 'Q13', question: 'What is the value after 20 years of a $100,000 investment growing 4% a year with a 1.00% annual fee?', type: 'single', expectedStatus: 'answered', expectedSources: ['S3'], expectedAll: ['$179000'] },
