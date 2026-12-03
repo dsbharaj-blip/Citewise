@@ -6,6 +6,7 @@ import { AI_SYSTEM_PROMPT, DEFAULT_MODEL, NOT_COVERED_NOTE } from './config'
 import { ingestCorpus } from './ingest'
 import { bm25, retrieve, terms } from './retrieve'
 import { ModelAnswerSchema, verifyClaims } from './verify'
+import { recordAiFailure } from './ai-diagnostics'
 import type { AnswerResponse, Chunk, Mode } from './types'
 
 export { QuestionSchema }
@@ -92,8 +93,10 @@ export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode =
   if (!found.covered || outOfScope) return buildResponse({ status: 'not_covered', mode, claims: [], chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, reason: outOfScope ? 'out_of_scope' : 'low_relevance' })
   if (mode === 'ai') {
     for (let attempt = 0; attempt < 2; attempt++) {
+      let failureStage: 'generation' | 'claim_verification' = 'generation'
       try {
         const result = await generateObject({ model: gateway(process.env.LLM_MODEL || DEFAULT_MODEL), schema: ModelAnswerSchema, temperature: 0, system: AI_SYSTEM_PROMPT, prompt: `Question: ${question}\n\nExcerpts:\n${contextChunks.map((chunk) => `[${chunk.chunkId}] ${chunk.headingPath.join(' > ')}: ${chunk.text}`).join('\n\n')}` })
+        failureStage = 'claim_verification'
         const verified = verifyClaims(result.object.claims, contextChunks)
         const chunksById = new Map(contextChunks.map((chunk) => [chunk.chunkId, chunk]))
         const claims = verified.map((claim) => ({ text: claim.claim, chunkId: claim.chunkId, quote: claim.quote }))
@@ -102,7 +105,8 @@ export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode =
         const response = buildResponse({ status: finalStatus, mode: 'ai', claims: withDates, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started })
         response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
         return response
-      } catch {
+      } catch (error) {
+        recordAiFailure(failureStage, attempt + 1, error)
         if (!attempt) continue
       }
     }
