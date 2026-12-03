@@ -5,7 +5,7 @@ const serverErrors: ErrorEntry[] = []
 const limits = new Map<string, number[]>()
 export function recordServerError(route: string, status: number, message: string) {
   let safeMessage=String(message)
-  for(const secret of [process.env.AI_GATEWAY_API_KEY,process.env.DEBUG_TOKEN])if(secret)safeMessage=safeMessage.replaceAll(secret,'[redacted]')
+  const secret=process.env.DEBUG_TOKEN;if(secret)safeMessage=safeMessage.replaceAll(secret,'[redacted]')
   safeMessage=safeMessage.replace(/(?:sk-|key-)[A-Za-z0-9_-]{12,}/g,'[redacted]').replace(/\b[A-Za-z0-9_-]{32,}\b/g,'[redacted]').replace(/[\r\n]/g,' ').slice(0,180)
   serverErrors.push({ requestId: randomUUID(), route, status, message: safeMessage, timestamp: new Date().toISOString() })
   if (serverErrors.length > 100) serverErrors.shift()

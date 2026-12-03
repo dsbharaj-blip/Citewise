@@ -1,7 +1,8 @@
 import { MIN_COVERAGE, MIN_SCORE } from './config'
+import { sourceById } from '@/src/data/sources'
 import type { Chunk, RetrievedChunk } from './types'
 
-const STOP_WORDS = new Set('a an and are as at be but by for from how i in is it of on or that the this to was what when where which who why with you your do does did should may might can could will would have has had'.split(' '))
+const STOP_WORDS = new Set('a an and are as at be but by for from how i in is it of on or that the this to was what when where which who why with you your do does did should may might can could will would have has had mean sec'.split(' '))
 export function terms(value: string) {
   return value.toLowerCase().replace(/[^\p{L}\p{N}%$]+/gu, ' ').trim().split(/\s+/).filter((word) => word && !STOP_WORDS.has(word)).map((word) => {
     if (word.length > 6 && word.endsWith('ing')) {
@@ -15,7 +16,7 @@ export function terms(value: string) {
 export function bm25(query: string, chunks: Chunk[], limit = 6): RetrievedChunk[] {
   const q = [...new Set(terms(query))]
   if (!q.length || !chunks.length) return []
-  const docs = chunks.map((chunk) => terms(chunk.text))
+  const docs = chunks.map((chunk) => terms(`${sourceById(chunk.sourceId)?.title ?? ''} ${chunk.headingPath.join(' ')} ${chunk.text}`))
   const avg = docs.reduce((sum, doc) => sum + doc.length, 0) / docs.length || 1
   const k1 = 1.5, b = 0.75
   const scored = chunks.map((chunk, index) => {
@@ -43,6 +44,6 @@ export function passesAbstainGate(query: string, chunks: RetrievedChunk[]) {
   return !outOfScope && !!chunks.length && chunks[0].score >= MIN_SCORE && getQueryCoverage(query, chunks) >= MIN_COVERAGE
 }
 export function retrieve(query: string, chunks: Chunk[]) {
-  const top = bm25(query, chunks, 6)
+  const top = bm25(query, chunks, 16)
   return { top, topScore: top[0]?.score ?? 0, queryCoverage: getQueryCoverage(query, top), covered: passesAbstainGate(query, top) }
 }
