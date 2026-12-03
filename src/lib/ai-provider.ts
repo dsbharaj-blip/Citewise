@@ -127,6 +127,7 @@ async function generateOnce(modelId: string, question: string, chunks: Chunk[], 
       temperature: 0,
       system: AI_SYSTEM_PROMPT,
       prompt: promptFor(question, chunks),
+      maxRetries: 0,
       abortSignal: timeout.signal,
     })
     const parsed = ModelAnswerSchema.safeParse(result.output)
@@ -147,13 +148,16 @@ export async function generateGroundedAnswer(question: string, chunks: Chunk[], 
   if (!hasAiCredentials()) return { ok: false, aiRan: false, reasonCode: 'ai_unavailable_no_credentials', providerName, modelId: primaryModelId, retries: 0 }
 
   const started = Date.now()
+  const totalBudgetMs = Math.min(timeoutMs, AI_TOTAL_TIMEOUT_MS)
+  const fallbackConfigured = Boolean(getFallbackModelId())
+  const primaryBudgetMs = totalBudgetMs - (fallbackConfigured ? Math.min(7_000, totalBudgetMs) : 0)
   let retries = 0
   let lastFailure: Extract<Awaited<ReturnType<typeof generateOnce>>, { ok: false }> | null = null
   let invalidOutputRetried = false
   let modelId = primaryModelId
   let fallbackAttempted = false
-  while (Date.now() - started < Math.min(timeoutMs, AI_TOTAL_TIMEOUT_MS)) {
-    const remaining = Math.min(timeoutMs, AI_TOTAL_TIMEOUT_MS) - (Date.now() - started)
+  while (Date.now() - started < primaryBudgetMs) {
+    const remaining = primaryBudgetMs - (Date.now() - started)
     const attempt = await generateOnce(modelId, question, chunks, Math.min(AI_REQUEST_TIMEOUT_MS, remaining))
     if (attempt.ok) return { ok: true, aiRan: true, output: attempt.output, providerName, modelId, retries }
     lastFailure = attempt
@@ -165,8 +169,8 @@ export async function generateGroundedAnswer(question: string, chunks: Chunk[], 
     }
     const status = attempt.failure.httpStatus
     if (isRetryableStatus(status) && retries < AI_RETRY_DELAYS_MS.length && modelId === primaryModelId) {
-      const delay = Math.min(retryAfterMs(attempt.error) ?? AI_RETRY_DELAYS_MS[retries] + Math.floor(Math.random() * 251), Math.max(0, Math.min(timeoutMs, AI_TOTAL_TIMEOUT_MS) - (Date.now() - started)))
-      if (Date.now() - started + delay >= Math.min(timeoutMs, AI_TOTAL_TIMEOUT_MS)) break
+      const delay = Math.min(retryAfterMs(attempt.error) ?? AI_RETRY_DELAYS_MS[retries] + Math.floor(Math.random() * 251), Math.max(0, primaryBudgetMs - (Date.now() - started)))
+      if (Date.now() - started + delay >= primaryBudgetMs) break
       retries += 1
       await sleep(delay)
       continue
@@ -182,12 +186,12 @@ export async function generateGroundedAnswer(question: string, chunks: Chunk[], 
     break
   }
 
-  if (lastFailure?.failure.reasonCode === 'ai_provider_unavailable' || lastFailure?.failure.reasonCode === 'ai_rate_limited') {
+  if (lastFailure?.failure.reasonCode === 'ai_provider_unavailable' || lastFailure?.failure.reasonCode === 'ai_rate_limited' || lastFailure?.failure.reasonCode === 'ai_timeout') {
     const fallback = getFallbackModelId()
-    if (!fallbackAttempted && fallback && Date.now() - started < Math.min(timeoutMs, AI_TOTAL_TIMEOUT_MS)) {
+    if (!fallbackAttempted && fallback && Date.now() - started < totalBudgetMs) {
       modelId = fallback
       fallbackAttempted = true
-      const attempt = await generateOnce(modelId, question, chunks, Math.min(AI_REQUEST_TIMEOUT_MS, Math.min(timeoutMs, AI_TOTAL_TIMEOUT_MS) - (Date.now() - started)))
+      const attempt = await generateOnce(modelId, question, chunks, Math.min(AI_REQUEST_TIMEOUT_MS, totalBudgetMs - (Date.now() - started)))
       if (attempt.ok) return { ok: true, aiRan: true, output: attempt.output, providerName, modelId, retries }
       lastFailure = attempt
     }

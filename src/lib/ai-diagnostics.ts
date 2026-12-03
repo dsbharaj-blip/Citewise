@@ -2,16 +2,25 @@ import { recordServerError } from './http'
 import type { AiReasonCode } from './types'
 
 export type AiFailureStage = 'generation' | 'claim_verification'
-type AiErrorDetails = { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown }
+type AiErrorDetails = { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown; lastError?: unknown; errors?: unknown[] }
 
-export function getProviderHttpStatus(error: unknown): number | undefined {
-  if (!error || typeof error !== 'object') return undefined
+function findProviderHttpStatus(error: unknown, seen: Set<object>): number | undefined {
+  if (!error || typeof error !== 'object' || seen.has(error)) return undefined
+  seen.add(error)
   const details = error as AiErrorDetails
   const candidate = typeof details.statusCode === 'number' ? details.statusCode : details.status
   if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) return candidate
   if (details.code === 'UNAVAILABLE') return 503
-  if (details.cause && details.cause !== error) return getProviderHttpStatus(details.cause)
+  const nestedErrors = [details.lastError, details.cause, ...(details.errors ?? [])]
+  for (const nestedError of nestedErrors) {
+    const status = findProviderHttpStatus(nestedError, seen)
+    if (status) return status
+  }
   return undefined
+}
+
+export function getProviderHttpStatus(error: unknown): number | undefined {
+  return findProviderHttpStatus(error, new Set())
 }
 
 export function classifyAiFailure(error: unknown): AiReasonCode {

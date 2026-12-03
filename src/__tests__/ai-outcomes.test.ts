@@ -108,6 +108,33 @@ describe('Grounded AI provider outcomes', () => {
     expect(providerMocks.generateText).toHaveBeenCalledTimes(5)
   })
 
+  it('unwraps Google SDK retry errors so an exhausted 503 reaches the fallback model', async () => {
+    vi.stubEnv('LLM_PROVIDER', 'google')
+    vi.stubEnv('GOOGLE_GENERATIVE_AI_API_KEY', 'gemini-server-secret')
+    vi.stubEnv('LLM_MODEL', 'gemini-3.8-flash')
+    vi.stubEnv('LLM_FALLBACK_MODEL', 'gemini-3.5-flash-lite')
+    const retryError = () => Object.assign(new Error('provider retries exhausted'), {
+      name: 'AI_RetryError',
+      lastError: makeProviderError(503),
+      errors: [makeProviderError(503)],
+    })
+    providerMocks.generateText.mockRejectedValueOnce(retryError()).mockRejectedValueOnce(retryError()).mockRejectedValueOnce(retryError()).mockRejectedValueOnce(retryError()).mockResolvedValueOnce({ output: answeredOutput })
+    const response = await answerWithFakeTimers()
+    expect(response.aiOutcome).toMatchObject({ answerSource: 'ai', reasonCode: 'ai_ok', retries: 3, providerName: 'google', modelId: 'gemini-3.5-flash-lite' })
+    expect(providerMocks.createGoogleGenerativeAI).toHaveBeenCalledWith({ apiKey: 'gemini-server-secret' })
+    expect(providerMocks.generateText).toHaveBeenNthCalledWith(1, expect.objectContaining({ maxRetries: 0 }))
+    expect(providerMocks.generateText).toHaveBeenCalledTimes(5)
+    expect(JSON.stringify(response)).not.toContain('gemini-server-secret')
+  })
+
+  it('uses the configured fallback model after a primary request timeout', async () => {
+    vi.stubEnv('LLM_FALLBACK_MODEL', 'provider/backup-model')
+    providerMocks.generateText.mockRejectedValueOnce(Object.assign(new Error('primary timed out'), { name: 'TimeoutError' })).mockResolvedValueOnce({ output: answeredOutput })
+    const response = await answerQuestion('What is asset allocation?', 'ai')
+    expect(response.aiOutcome).toMatchObject({ answerSource: 'ai', reasonCode: 'ai_ok', retries: 0, modelId: 'provider/backup-model' })
+    expect(providerMocks.generateText).toHaveBeenCalledTimes(2)
+  })
+
   it('makes exactly one attempt with the fallback model', async () => {
     vi.stubEnv('LLM_FALLBACK_MODEL', 'provider/backup-model')
     providerMocks.generateText.mockRejectedValueOnce(makeProviderError(503)).mockRejectedValueOnce(makeProviderError(503)).mockRejectedValueOnce(makeProviderError(503)).mockRejectedValueOnce(makeProviderError(503)).mockResolvedValueOnce({ output: { invalid: true } })
