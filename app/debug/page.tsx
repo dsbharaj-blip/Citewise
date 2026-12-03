@@ -1,4 +1,7 @@
-import { notFound } from 'next/navigation'
 import { DebugPage } from '@/components/debug-page'
+
 export const dynamic = 'force-dynamic'
-export default function Page(){if(process.env.NODE_ENV==='production'&&!process.env.DEBUG_TOKEN)notFound();return <DebugPage/>}
+
+export default function Page() {
+  return <DebugPage />
+}
