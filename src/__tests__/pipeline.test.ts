@@ -27,26 +27,26 @@ describe('Citewise pipeline invariants',()=>{
  it('keeps the evaluation set Q1–Q20 with registry-only sources',()=>{expect(EVAL_QUESTIONS.map(q=>q.id)).toEqual(Array.from({length:20},(_,i)=>`Q${i+1}`));expect(EVAL_QUESTIONS.every(q=>q.expectedSources.every(id=>SOURCES.some(s=>s.id===id)))).toBe(true);expect(EVAL_QUESTIONS.slice(17).every(q=>q.expectedSources.length===0)).toBe(true)})
 })
 describe('safe AI failure diagnostics',()=>{
- it('classifies common Gateway failures without retaining raw provider details',()=>{
-  expect(classifyAiFailure({statusCode:401})).toBe('authentication')
-  expect(classifyAiFailure({status:403})).toBe('authorization')
-  expect(classifyAiFailure({statusCode:429})).toBe('rate_limited')
-  expect(classifyAiFailure({name:'TimeoutError'})).toBe('timeout')
-  expect(classifyAiFailure({code:'ECONNRESET'})).toBe('network')
-  expect(classifyAiFailure({statusCode:503})).toBe('provider_unavailable')
-  expect(classifyAiFailure({name:'NoObjectGeneratedError'})).toBe('invalid_output')
-  expect(classifyAiFailure(new Error('private provider response'))).toBe('unknown')
+ it('maps provider HTTP errors, timeouts, and invalid output to typed reasons',()=>{
+  expect(classifyAiFailure({statusCode:401})).toBe('ai_provider_error')
+  expect(classifyAiFailure({status:403})).toBe('ai_provider_error')
+  expect(classifyAiFailure({statusCode:429})).toBe('ai_provider_error')
+  expect(classifyAiFailure({name:'TimeoutError'})).toBe('ai_timeout')
+  expect(classifyAiFailure({code:'ETIMEDOUT'})).toBe('ai_timeout')
+  expect(classifyAiFailure({statusCode:503})).toBe('ai_provider_error')
+  expect(classifyAiFailure({name:'NoObjectGeneratedError'})).toBe('ai_invalid_output')
+  expect(classifyAiFailure(new Error('private provider response'))).toBe('ai_provider_error')
  })
- it('records only a safe category and stage, never the provider message',()=>{
+ it('records only the typed reason and sanitized HTTP status',()=>{
   const privateMessage='private-provider-detail-should-not-be-recorded'
   const priorLength=getServerErrors().length
   const runtimeLog=vi.spyOn(console,'error').mockImplementation(()=>undefined)
   try {
-   recordAiFailure('generation',1,Object.assign(new Error(privateMessage),{statusCode:401}))
+   recordAiFailure('generation',1,'ai_provider_error',401)
    const entry=getServerErrors().slice(priorLength).at(-1)
-   expect(entry?.message).toBe('Grounded AI generation failure (authentication), attempt 1 of 2')
+   expect(entry?.message).toBe('Grounded AI generation failure (ai_provider_error HTTP 401), attempt 1 of 2')
    expect(entry?.message).not.toContain(privateMessage)
-   expect(runtimeLog).toHaveBeenCalledWith('[Grounded AI failure]',{stage:'generation',category:'authentication',attempt:1,totalAttempts:2})
+   expect(runtimeLog).toHaveBeenCalledWith('[Grounded AI failure]',{stage:'generation',reasonCode:'ai_provider_error',httpStatus:401,attempt:1,totalAttempts:2})
    expect(JSON.stringify(runtimeLog.mock.calls)).not.toContain(privateMessage)
   } finally { runtimeLog.mockRestore() }
  })
