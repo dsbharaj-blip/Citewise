@@ -31,14 +31,15 @@ export async function POST(request: Request) {
   try {
     const results = []
     for (const mode of parsed.data.modes) {
-      for (const question of EVAL_QUESTIONS) {
+      for (const [index, question] of EVAL_QUESTIONS.entries()) {
+        if (mode === 'ai' && index > 0) await new Promise((resolve) => setTimeout(resolve, 4_000))
         const response = await answerQuestion(question.question, mode)
         const score = scoreEvaluation(question, response)
         results.push({ id: question.id, mode, expectedStatus: question.expectedStatus, response, score: mode === 'ai' && response.aiOutcome?.answerSource !== 'ai' ? { ...score, pass: false } : score })
       }
     }
     const aiResults = results.filter((result) => result.mode === 'ai')
-    return NextResponse.json({ results, aiSummary: summarizeAiEvaluation(aiResults) })
+    return NextResponse.json({ results, aiSummary: summarizeAiEvaluation(aiResults), providerName: aiResults.find((result) => result.response.aiOutcome)?.response.aiOutcome?.providerName ?? null, modelId: aiResults.find((result) => result.response.aiOutcome)?.response.aiOutcome?.modelId ?? null })
   } catch (error) {
     return sanitizedErrorResponse(error, '/api/evaluation')
   }

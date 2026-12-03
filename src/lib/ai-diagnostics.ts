@@ -9,6 +9,7 @@ export function getProviderHttpStatus(error: unknown): number | undefined {
   const details = error as AiErrorDetails
   const candidate = typeof details.statusCode === 'number' ? details.statusCode : details.status
   if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) return candidate
+  if (details.code === 'UNAVAILABLE') return 503
   if (details.cause && details.cause !== error) return getProviderHttpStatus(details.cause)
   return undefined
 }
@@ -19,12 +20,14 @@ export function classifyAiFailure(error: unknown): AiReasonCode {
     const status = getProviderHttpStatus(error)
     if (status === 408 || status === 504 || details.name === 'AbortError' || details.name === 'TimeoutError' || details.code === 'ETIMEDOUT' || details.code === 'ESOCKETTIMEDOUT') return 'ai_timeout'
     if (details.name === 'NoObjectGeneratedError' || details.name === 'AI_NoObjectGeneratedError' || details.name === 'JSONParseError' || details.name === 'AI_JSONParseError') return 'ai_invalid_output'
+    if (status === 429) return 'ai_rate_limited'
+    if (status === 503) return 'ai_provider_unavailable'
   }
   return 'ai_provider_error'
 }
 
 export function recordAiFailure(stage: AiFailureStage, attempt: number, reasonCode: AiReasonCode, httpStatus?: number) {
   const status = httpStatus ? ` HTTP ${httpStatus}` : ''
-  recordServerError('/api/ask', 502, `Grounded AI ${stage} failure (${reasonCode}${status}), attempt ${attempt} of 2`)
-  console.error('[Grounded AI failure]', { stage, reasonCode, ...(httpStatus ? { httpStatus } : {}), attempt, totalAttempts: 2 })
+  recordServerError('/api/ask', 502, `Grounded AI ${stage} failure (${reasonCode}${status}), after ${attempt} retries`)
+  console.error('[Grounded AI failure]', { stage, reasonCode, ...(httpStatus ? { httpStatus } : {}), attempt })
 }

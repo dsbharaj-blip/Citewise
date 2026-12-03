@@ -30,10 +30,10 @@ describe('safe AI failure diagnostics',()=>{
  it('maps provider HTTP errors, timeouts, and invalid output to typed reasons',()=>{
   expect(classifyAiFailure({statusCode:401})).toBe('ai_provider_error')
   expect(classifyAiFailure({status:403})).toBe('ai_provider_error')
-  expect(classifyAiFailure({statusCode:429})).toBe('ai_provider_error')
+  expect(classifyAiFailure({statusCode:429})).toBe('ai_rate_limited')
   expect(classifyAiFailure({name:'TimeoutError'})).toBe('ai_timeout')
   expect(classifyAiFailure({code:'ETIMEDOUT'})).toBe('ai_timeout')
-  expect(classifyAiFailure({statusCode:503})).toBe('ai_provider_error')
+  expect(classifyAiFailure({statusCode:503})).toBe('ai_provider_unavailable')
   expect(classifyAiFailure({name:'NoObjectGeneratedError'})).toBe('ai_invalid_output')
   expect(classifyAiFailure(new Error('private provider response'))).toBe('ai_provider_error')
  })
@@ -44,9 +44,9 @@ describe('safe AI failure diagnostics',()=>{
   try {
    recordAiFailure('generation',1,'ai_provider_error',401)
    const entry=getServerErrors().slice(priorLength).at(-1)
-   expect(entry?.message).toBe('Grounded AI generation failure (ai_provider_error HTTP 401), attempt 1 of 2')
+   expect(entry?.message).toBe('Grounded AI generation failure (ai_provider_error HTTP 401), after 1 retries')
    expect(entry?.message).not.toContain(privateMessage)
-   expect(runtimeLog).toHaveBeenCalledWith('[Grounded AI failure]',{stage:'generation',reasonCode:'ai_provider_error',httpStatus:401,attempt:1,totalAttempts:2})
+   expect(runtimeLog).toHaveBeenCalledWith('[Grounded AI failure]',{stage:'generation',reasonCode:'ai_provider_error',httpStatus:401,attempt:1})
    expect(JSON.stringify(runtimeLog.mock.calls)).not.toContain(privateMessage)
   } finally { runtimeLog.mockRestore() }
  })

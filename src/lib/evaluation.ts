@@ -23,6 +23,8 @@ export function summarizeAiEvaluation(results: Array<{ response: AnswerResponse;
   }
   const passed = aiProduced.filter(({ score }) => score.pass).length
   return {
+    providerName: results.find(({ response }) => response.aiOutcome)?.response.aiOutcome?.providerName ?? null,
+    modelId: results.find(({ response }) => response.aiOutcome)?.response.aiOutcome?.modelId ?? null,
     questionsAnsweredByAiAndVerified: verifiedAnswers.length,
     aiProducedAnswers: aiProduced.length,
     accuracy: { passed, total: aiProduced.length, percent: aiProduced.length ? Math.round((passed / aiProduced.length) * 100) : null },
