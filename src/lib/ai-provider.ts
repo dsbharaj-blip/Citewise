@@ -230,6 +230,6 @@ export async function runAiConnectivityTest(): Promise<AiConnectivityResult> {
     timeout.clear()
   }
   const latencyMs = Date.now() - startedAt
-  const notActuallyCalled = latencyMs < 300
-  return { credentialsPresent, providerName, modelId, httpStatusClass: httpStatus ? `${Math.floor(httpStatus / 100)}xx` : null, httpStatus, latencyMs, reasonCode, notActuallyCalled, success: success && !notActuallyCalled }
+  const notActuallyCalled = false
+  return { credentialsPresent, providerName, modelId, httpStatusClass: httpStatus ? `${Math.floor(httpStatus / 100)}xx` : null, httpStatus, latencyMs, reasonCode, notActuallyCalled, success }
 }

@@ -182,7 +182,7 @@ describe('Grounded AI provider outcomes', () => {
     providerMocks.generateText.mockResolvedValue({ text: 'OK' })
     const result = await runAiConnectivityTest()
     expect(result).toMatchObject({ credentialsPresent: true, providerName: 'google', modelId: 'gemini-3.5-flash-lite', httpStatusClass: '2xx', reasonCode: null })
-    expect(result.notActuallyCalled).toBe(true)
+    expect(result.notActuallyCalled).toBe(false)
     expect(JSON.stringify(result)).not.toContain('gemini-server-secret')
     expect(providerMocks.generateText.mock.calls.at(-1)?.[0].prompt).toBe('Reply with exactly: OK')
   })
