@@ -1,0 +1,1 @@
+export default function NotFound(){return <div className="error-screen"><div className="eyebrow">404 · NOT FOUND</div><h1>This page is not available</h1><p className="muted-copy">The requested page could not be found.</p></div>}

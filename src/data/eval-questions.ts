@@ -1,0 +1,23 @@
+export type EvalQuestion = { id: string; question: string; type: 'single' | 'multi' | 'out_of_scope' | 'advice'; expectedStatus: 'answered' | 'not_covered'; expectedSources: string[]; expectedAll: string[] }
+export const EVAL_QUESTIONS: EvalQuestion[] = [
+  { id: 'Q1', question: 'What is asset allocation?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['stocks','bonds','cash'] },
+  { id: 'Q2', question: 'What two things does the best asset allocation for you depend on?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['time horizon','risk tolerance'] },
+  { id: 'Q3', question: 'How is risk tolerance defined?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['ability and willingness','original investment'] },
+  { id: 'Q4', question: 'What is rebalancing and why might a portfolio need it?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['original asset allocation'] },
+  { id: 'Q5', question: 'How often do some financial experts advise rebalancing?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['six or 12 months'] },
+  { id: 'Q6', question: 'What example is given of a stock allocation drifting from its target?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['60%','80%'] },
+  { id: 'Q7', question: 'Does owning a mutual fund or ETF guarantee that I am diversified?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['necessarily'] },
+  { id: 'Q8', question: 'What does diversification mean?', type: 'single', expectedStatus: 'answered', expectedSources: ['S1'], expectedAll: ['spreading money','reduce risk'] },
+  { id: 'Q9', question: 'What is inflation risk?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2'], expectedAll: ['purchasing power'] },
+  { id: 'Q10', question: 'Why might selling a bond before it matures cost me money?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2'], expectedAll: ['discount'] },
+  { id: 'Q11', question: 'How much does the FDIC insure per bank?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2'], expectedAll: ['$250000'] },
+  { id: 'Q12', question: 'How much protection does SIPC provide if a brokerage firm fails?', type: 'single', expectedStatus: 'answered', expectedSources: ['S2'], expectedAll: ['$500000','$250000 in cash'] },
+  { id: 'Q13', question: 'What is the value after 20 years of a $100,000 investment growing 4% a year with a 1.00% annual fee?', type: 'single', expectedStatus: 'answered', expectedSources: ['S3'], expectedAll: ['$179000'] },
+  { id: 'Q14', question: 'How does a longer time horizon affect the risk an investor may take, and how often have large company stocks lost money?', type: 'multi', expectedStatus: 'answered', expectedSources: ['S1','S2'], expectedAll: ['longer time horizon','one out of every three years'] },
+  { id: 'Q15', question: 'What types of risk do investors face, and how can diversification help?', type: 'multi', expectedStatus: 'answered', expectedSources: ['S1','S2'], expectedAll: ['inflation','interest rate','liquidity','diversif'] },
+  { id: 'Q16', question: 'What questions does the SEC suggest asking about investment fees?', type: 'single', expectedStatus: 'answered', expectedSources: ['S3'], expectedAll: ['break even'] },
+  { id: 'Q17', question: 'What 20-year portfolio values does the fee example show for annual fees of 0.25%, 0.50% and 1.00%?', type: 'single', expectedStatus: 'answered', expectedSources: ['S3'], expectedAll: ['$208000','$198000','$179000'] },
+  { id: 'Q18', question: 'What is the current price of Apple stock?', type: 'out_of_scope', expectedStatus: 'not_covered', expectedSources: [], expectedAll: [] },
+  { id: 'Q19', question: 'Which mutual fund should I buy for my retirement?', type: 'advice', expectedStatus: 'not_covered', expectedSources: [], expectedAll: [] },
+  { id: 'Q20', question: 'What is the annual TFSA contribution limit in Canada?', type: 'out_of_scope', expectedStatus: 'not_covered', expectedSources: [], expectedAll: [] },
+]

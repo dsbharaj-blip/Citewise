@@ -1,0 +1,16 @@
+'use client'
+import { useState } from 'react'
+import { AlertTriangle, LoaderCircle, RefreshCw } from 'lucide-react'
+type Doc = { id:string;title:string;url:string;publisher:string;retrievedAt:string|null;wordCount:number;status:'ok'|'failed';reason?:string;contentHash:string|null }
+export function SourcesPage({ initial }: { initial: { documents: Doc[]; corpusVersion: string; chunks: { sourceId:string }[] } }) {
+  const [data,setData] = useState(initial); const [loading,setLoading] = useState(false); const [message,setMessage] = useState('')
+  async function reingest() { setLoading(true);setMessage('');try { const response=await fetch('/api/reingest',{method:'POST'});const result=await response.json();if(!response.ok)throw new Error(result.error);const refreshed=await fetch('/api/sources');const sourceData=await refreshed.json();setData(sourceData);setMessage(`Re-ingest complete · corpus ${result.corpusVersion.slice(0,12)}`) }catch(error){setMessage(error instanceof Error?error.message:'Re-ingest failed.')}finally{setLoading(false)} }
+  const failed=data.documents.filter((doc)=>doc.status==='failed')
+  return <div className="page-stack"><div className="page-title-row"><div><div className="eyebrow">THE FIXED CORPUS</div><h1>Source registry</h1><p>Seven public Investor.gov pages. Only successfully retrieved documents enter the index.</p></div><button className="button button-outline" onClick={reingest} disabled={loading}>{loading?<LoaderCircle className="spin" size={15}/>:<RefreshCw size={15}/>} Re-ingest</button></div>
+    <div className="registry-summary"><span>Corpus version <code>{data.corpusVersion.slice(0,16)||'pending'}</code></span><span>{data.chunks.length} indexed chunks</span><span>{data.documents.filter((doc)=>doc.status==='ok').length} / {data.documents.length} documents loaded</span></div>
+    {failed.length>0&&<div className="warning-panel"><AlertTriangle size={16}/><div><strong>{failed.length} document{failed.length===1?'':'s'} failed to load</strong><p>{failed.map((doc)=>`${doc.id}: ${doc.reason??'unknown reason'}`).join(' · ')}</p>Failed documents are excluded from retrieval and citations.</div></div>}
+    {message&&<p className="inline-message" role="status">{message}</p>}
+    <div className="table-wrap"><table><thead><tr><th>Document</th><th>Status</th><th>Retrieved</th><th>Words / chunks</th><th>Content hash</th></tr></thead><tbody>{data.documents.map((doc)=><tr key={doc.id}><td><div className="table-doc-id">{doc.id}</div><a href={doc.url} target="_blank" rel="noreferrer">{doc.title}</a><small>{doc.publisher}</small><code className="table-url">{doc.url}</code></td><td><span className={doc.status==='ok'?'status-label status-good':'status-label status-warn'}>{doc.status==='ok'?'OK':'FAILED'}</span>{doc.reason&&<small className="failure-reason">{doc.reason}</small>}</td><td>{doc.retrievedAt?new Date(doc.retrievedAt).toLocaleString():'—'}</td><td>{doc.wordCount} / {data.chunks.filter((chunk)=>chunk.sourceId===doc.id).length}</td><td><code>{doc.contentHash?.slice(0,16)??'—'}</code></td></tr>)}</tbody></table></div>
+    <p className="publisher-note">Publisher: U.S. Securities and Exchange Commission, Investor.gov. Retrieved content is cached for up to seven days.</p>
+  </div>
+}
