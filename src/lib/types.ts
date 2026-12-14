@@ -41,7 +41,7 @@ export type AnswerClaim = { text: string; citationIds: number[] }
 export type AnswerResponse = {
   status: AnswerStatus; mode: Mode; answerClaims: AnswerClaim[]; citations: Citation[]
   closestPassages?: Array<{ chunkId: string; headingPath: string[]; text: string; sourceTitle: string }>
-  retrieval: { topScore: number; queryCoverage: number; chunkIds: string[] }
+  retrieval: { topScore: number; queryCoverage: number; chunkIds: string[]; retrievalMode?: 'vector' | 'bm25' }
   corpusVersion: string; latencyMs: number; reason?: string; note?: string; verification?: string; aiOutcome?: AiOutcome
 }
 export type Corpus = { documents: DocumentRecord[]; chunks: Chunk[]; corpusVersion: string }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+vi.mock('server-only', () => ({}))
 import { chunkDocument } from '../lib/chunk'
 import { retrieve, bm25 } from '../lib/retrieve'
 import { verifyClaims, buildCitationUrl, normalizeNumbers } from '../lib/verify'
@@ -18,7 +19,7 @@ describe('Citewise pipeline invariants',()=>{
  it('keeps long chunks within range and merges undersized trailing fragments',()=>{const longText=`# Allocation\n${Array(140).fill('alpha').join(' ')}. ${Array(140).fill('beta').join(' ')}. ${Array(40).fill('gamma').join(' ')}.`;const chunks=chunkDocument({...document,text:longText,wordCount:longText.split(/\s+/).length});expect(chunks.length).toBe(2);expect(chunks.every(item=>item.wordCount>=60&&item.wordCount<=220&&longText.includes(item.text))).toBe(true)})
  it('ranks chunks with all query terms over one-term matches',()=>{const chunks=[{...chunk,chunkId:'all',text:'allocation diversification portfolio risk tolerance stocks bonds cash'},{...chunk,chunkId:'one',text:'allocation only'}];expect(bm25('allocation diversification portfolio risk tolerance',chunks)[0].chunkId).toBe('all')})
  it('uses registered source titles to recover topical pages',()=>{const fee={...chunk,sourceId:'S3' as const,text:'Costs are calculated each year.'};const unrelated={...chunk,sourceId:'S4' as const,text:'Costs are calculated each year.'};expect(bm25('fees',[unrelated,fee])[0].sourceId).toBe('S3')})
- it('abstains on nonsense and live Apple prices',()=>{expect(retrieve('asdkjh qwerty zxcv', [chunk]).covered).toBe(false);expect(retrieve('What is the current price of Apple stock?', [chunk]).covered).toBe(false)})
+ it('abstains on nonsense and live Apple prices',async()=>{expect((await retrieve('asdkjh qwerty zxcv', [chunk], 'bm25')).covered).toBe(false);expect((await retrieve('What is the current price of Apple stock?', [chunk], 'bm25')).covered).toBe(false)})
  it('accepts exact quotes and rejects changed, wrong-chunk, and unsupported-number claims',()=>{const quote='Asset allocation is the mix of stocks, bonds, and cash.';expect(verifyClaims([{claim:'Asset allocation includes assets.',chunkId:chunk.chunkId,quote}],[chunk])).toHaveLength(1);expect(verifyClaims([{claim:'Asset allocation includes assets.',chunkId:chunk.chunkId,quote:quote.replace('stocks','cryptocurrency')}],[chunk])).toHaveLength(0);expect(verifyClaims([{claim:'Asset allocation includes assets.',chunkId:'S2-04',quote}],[chunk])).toHaveLength(0);expect(verifyClaims([{claim:'The value is $999,999.',chunkId:chunk.chunkId,quote}],[chunk])).toHaveLength(0)})
  it('builds citation URLs from the fixed registry only',()=>{expect(buildCitationUrl('S1')).toBe(SOURCES[0].url);expect(()=>buildCitationUrl('other')).toThrow()})
  it('rejects empty, over-limit, and non-string questions',()=>{expect(QuestionSchema.safeParse('').success).toBe(false);expect(QuestionSchema.safeParse('a'.repeat(301)).success).toBe(false);expect(QuestionSchema.safeParse(8).success).toBe(false)})

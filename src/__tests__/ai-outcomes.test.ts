@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+vi.mock('server-only', () => ({}))
 import { SOURCES } from '../data/sources'
 import { answerQuestion } from '../lib/answer'
 import { generateGroundedAnswer, runAiConnectivityTest } from '../lib/ai-provider'
@@ -11,11 +12,12 @@ const providerMocks = vi.hoisted(() => ({
   createGoogleGenerativeAI: vi.fn(),
   generateText: vi.fn(),
   ingestCorpus: vi.fn(),
+  embedMany: vi.fn(),
 }))
 
 vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>()
-  return { ...actual, createGateway: providerMocks.createGateway, generateText: providerMocks.generateText }
+  return { ...actual, createGateway: providerMocks.createGateway, generateText: providerMocks.generateText, embedMany: providerMocks.embedMany }
 })
 vi.mock('@ai-sdk/google', () => ({ createGoogleGenerativeAI: providerMocks.createGoogleGenerativeAI }))
 vi.mock('@/src/lib/ingest', () => ({ ingestCorpus: providerMocks.ingestCorpus }))
@@ -52,8 +54,9 @@ beforeEach(() => {
   providerMocks.createGoogleGenerativeAI.mockReset()
   providerMocks.generateText.mockReset()
   providerMocks.ingestCorpus.mockReset()
+  providerMocks.embedMany.mockReset().mockRejectedValue(new Error('private embedding provider failure'))
   providerMocks.createGateway.mockImplementation((options?: { apiKey?: string }) => (modelId: string) => ({ providerName: 'gateway', modelId, options }))
-  providerMocks.createGoogleGenerativeAI.mockImplementation((options?: { apiKey?: string }) => (modelId: string) => ({ providerName: 'google', modelId, options }))
+  providerMocks.createGoogleGenerativeAI.mockImplementation((options?: { apiKey?: string }) => Object.assign((modelId: string) => ({ providerName: 'google', modelId, options }), { embedding: (modelId: string) => ({ providerName: 'google.embedding', modelId, options }) }))
   providerMocks.ingestCorpus.mockResolvedValue(corpus)
   setOutput(answeredOutput)
 })
@@ -65,6 +68,27 @@ afterEach(() => {
 })
 
 describe('Grounded AI provider outcomes', () => {
+  it('records a sanitized embedding provider failure and falls back to verified BM25 extracts', async () => {
+    vi.stubEnv('LLM_PROVIDER', 'google')
+    vi.stubEnv('GOOGLE_GENERATIVE_AI_API_KEY', 'test-embedding-key')
+    const errorsBefore = getServerErrors().length
+    const response = await answerQuestion('What is asset allocation?', 'extractive', 'vector')
+    expect(providerMocks.embedMany).toHaveBeenCalledOnce()
+    expect(response.status).toBe('answered')
+    expect(response.retrieval.retrievalMode).toBe('bm25')
+    expect(response.citations.every((citation) => testChunk.text.includes(citation.quote))).toBe(true)
+    expect(getServerErrors().slice(errorsBefore).at(-1)?.message).toContain('Vector embedding retrieval failed; BM25 fallback used')
+    expect(JSON.stringify(response)).not.toContain('private embedding provider failure')
+  })
+
+  it('uses verified BM25 extracts when the configured provider cannot embed', async () => {
+    const response = await answerQuestion('What is asset allocation?', 'extractive', 'vector')
+    expect(response.status).toBe('answered')
+    expect(response.retrieval.retrievalMode).toBe('bm25')
+    expect(response.citations.length).toBeGreaterThan(0)
+    expect(response.citations.every((citation) => testChunk.text.includes(citation.quote))).toBe(true)
+  })
+
   it('keeps the existing Vercel AI Gateway path when provider is unset', async () => {
     vi.stubEnv('LLM_PROVIDER', '')
     vi.stubEnv('LLM_MODEL', 'test/provider-model')

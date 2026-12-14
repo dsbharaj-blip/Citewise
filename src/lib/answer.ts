@@ -2,9 +2,10 @@ import { generateGroundedAnswer, getAiModelId, getProviderName } from './ai-prov
 import { QuestionSchema } from './validation'
 import { EVAL_QUESTIONS } from '@/src/data/eval-questions'
 import { sourceById } from '@/src/data/sources'
-import { NOT_COVERED_NOTE } from './config'
+import { NOT_COVERED_NOTE, RETRIEVAL_MODE } from './config'
 import { ingestCorpus } from './ingest'
-import { bm25, retrieve, terms } from './retrieve'
+import { bm25, retrieve, terms, type RetrievalMode, type RetrievalResult } from './retrieve'
+import { recordServerError } from './http'
 import { inspectClaims } from './verify'
 import { recordAiFailure } from './ai-diagnostics'
 import type { AiClaimRejectionReason, AiOutcome, AnswerResponse, Chunk, Mode } from './types'
@@ -81,7 +82,7 @@ function formatAiReason(outcome: AiOutcome) {
     default: return undefined
   }
 }
-function buildResponse(input: { status: 'answered' | 'not_covered'; mode: Mode; claims: Array<{ text: string; chunkId: string; quote: string }>; chunks: Chunk[]; retrieval: { topScore: number; queryCoverage: number; chunkIds: string[] }; corpusVersion: string; latencyMs: number; reason?: string; fallback?: boolean; aiOutcome?: AiOutcome }): AnswerResponse {
+function buildResponse(input: { status: 'answered' | 'not_covered'; mode: Mode; claims: Array<{ text: string; chunkId: string; quote: string }>; chunks: Chunk[]; retrieval: { topScore: number; queryCoverage: number; chunkIds: string[]; retrievalMode?: RetrievalMode }; corpusVersion: string; latencyMs: number; reason?: string; fallback?: boolean; aiOutcome?: AiOutcome }): AnswerResponse {
   const unique = new Map<string, number>()
   const citations = input.claims.flatMap((claim) => {
     const chunk = input.chunks.find((item) => item.chunkId === claim.chunkId)
@@ -96,11 +97,19 @@ function buildResponse(input: { status: 'answered' | 'not_covered'; mode: Mode; 
   const closestPassages = input.status === 'not_covered' ? corpusChunks.slice(0, 3).map((chunk) => ({ chunkId: chunk.chunkId, headingPath: chunk.headingPath, text: chunk.text.slice(0, 320), sourceTitle: sourceById(chunk.sourceId)?.title ?? chunk.sourceId })) : undefined
   return { status: input.status, mode: input.mode, answerClaims, citations, closestPassages, retrieval: input.retrieval, corpusVersion: input.corpusVersion, latencyMs: input.latencyMs, reason: input.reason, note: input.reason === 'out_of_scope' ? NOT_COVERED_NOTE : undefined, verification: input.mode === 'ai' && !input.fallback ? `${input.aiOutcome?.claimsAccepted ?? input.claims.length} of ${input.aiOutcome?.claimsReceived ?? input.claims.length} claims verified against source text` : undefined, aiOutcome: input.aiOutcome }
 }
-export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode = 'extractive'): Promise<AnswerResponse> {
+export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode = 'extractive', retrievalMode?: RetrievalMode): Promise<AnswerResponse> {
   const started = Date.now()
   const question = QuestionSchema.parse(rawQuestion)
   const corpus = await ingestCorpus()
-  const found = retrieve(question, corpus.chunks)
+  const selectedRetrievalMode = retrievalMode ?? RETRIEVAL_MODE
+  let found: RetrievalResult
+  try {
+    found = await retrieve(question, corpus.chunks, selectedRetrievalMode, corpus.corpusVersion)
+  } catch {
+    if (selectedRetrievalMode !== 'vector') throw new Error('BM25 retrieval failed')
+    recordServerError('/api/ask', 502, 'Vector embedding retrieval failed; BM25 fallback used')
+    found = await retrieve(question, corpus.chunks, 'bm25', corpus.corpusVersion)
+  }
   const asksForRiskTypes = /\btypes? of risk\b/i.test(question)
   const riskSourceChunks = asksForRiskTypes ? corpus.chunks.filter((chunk) => /\brisk\b/i.test(sourceById(chunk.sourceId)?.title ?? '')) : []
   const contextChunks = asksForRiskTypes ? [...new Map([...found.top, ...bm25(question, riskSourceChunks, riskSourceChunks.length)].map((chunk) => [chunk.chunkId, chunk])).values()] : found.top
@@ -108,7 +117,7 @@ export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode =
   const mode: Mode = requestedMode === 'ai' ? 'ai' : 'extractive'
   if (!found.covered || outOfScope) {
     const aiOutcome: AiOutcome | undefined = mode === 'ai' ? { ran: false, answerSource: 'abstain_gate', reasonCode: null, providerName: getProviderName(), modelId: getAiModelId(), retries: 0, claimsReceived: 0, claimsAccepted: 0, claimsRejected: 0, rejectedByReason: emptyRejectionCounts() } : undefined
-    return buildResponse({ status: 'not_covered', mode, claims: [], chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, reason: outOfScope ? 'out_of_scope' : 'low_relevance', aiOutcome })
+    return buildResponse({ status: 'not_covered', mode, claims: [], chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId), retrievalMode: found.mode }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, reason: outOfScope ? 'out_of_scope' : 'low_relevance', aiOutcome })
   }
   if (mode === 'ai') {
     const generated = await generateGroundedAnswer(question, contextChunks)
@@ -129,7 +138,7 @@ export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode =
         ...(generated.safeReason ? { safeReason: generated.safeReason } : {}),
       }
       const claims = extractive(question, contextChunks).slice(0, 4)
-      const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'ai', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, fallback: true, reason: `${formatAiReason(aiOutcome)}. Showing verified extracts.`, aiOutcome })
+      const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'ai', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId), retrievalMode: found.mode }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, fallback: true, reason: `${formatAiReason(aiOutcome)}. Showing verified extracts.`, aiOutcome })
       response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
       return response
     }
@@ -138,7 +147,7 @@ export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode =
     if (generated.output.status === 'answered' && generated.output.claims.length === 0) {
       const failureOutcome: AiOutcome = { ran: true, answerSource: 'extractive', reasonCode: 'ai_invalid_output', providerName: generated.providerName, modelId: generated.modelId, retries: generated.retries, claimsReceived: 0, claimsAccepted: 0, claimsRejected: 0, rejectedByReason: emptyRejectionCounts() }
       const claims = extractive(question, contextChunks).slice(0, 4)
-      const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'ai', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, fallback: true, reason: `${formatAiReason(failureOutcome)}. Showing verified extracts.`, aiOutcome: failureOutcome })
+      const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'ai', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId), retrievalMode: found.mode }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, fallback: true, reason: `${formatAiReason(failureOutcome)}. Showing verified extracts.`, aiOutcome: failureOutcome })
       response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
       return response
     }
@@ -160,7 +169,7 @@ export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode =
     }
     if (rejectedClaims) {
       const claims = extractive(question, contextChunks).slice(0, 4)
-      const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'ai', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, fallback: true, reason: `${formatAiReason(aiOutcome)}. Showing verified extracts.`, aiOutcome })
+      const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'ai', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId), retrievalMode: found.mode }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, fallback: true, reason: `${formatAiReason(aiOutcome)}. Showing verified extracts.`, aiOutcome })
       response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
       return response
     }
@@ -168,12 +177,12 @@ export async function answerQuestion(rawQuestion: unknown, requestedMode: Mode =
     const chunksById = new Map(contextChunks.map((chunk) => [chunk.chunkId, chunk]))
     const finalStatus = generated.output.status === 'answered' && claims.length ? 'answered' : 'not_covered'
     const withDates = claims.map((claim) => ({ ...claim, date: corpus.documents.find((doc) => doc.id === chunksById.get(claim.chunkId)?.sourceId)?.retrievedAt ?? '' }))
-    const response = buildResponse({ status: finalStatus, mode: 'ai', claims: withDates, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, reason: formatAiReason(aiOutcome), aiOutcome })
+    const response = buildResponse({ status: finalStatus, mode: 'ai', claims: withDates, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId), retrievalMode: found.mode }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started, reason: formatAiReason(aiOutcome), aiOutcome })
     response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
     return response
   }
   const claims = extractive(question, contextChunks).map((claim) => ({ ...claim, text: claim.text }))
-  const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'extractive', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId) }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started })
+  const response = buildResponse({ status: claims.length ? 'answered' : 'not_covered', mode: 'extractive', claims, chunks: contextChunks, retrieval: { topScore: found.topScore, queryCoverage: found.queryCoverage, chunkIds: contextChunks.map((chunk) => chunk.chunkId), retrievalMode: found.mode }, corpusVersion: corpus.corpusVersion, latencyMs: Date.now() - started })
   response.citations = response.citations.map((citation) => ({ ...citation, retrievedAt: corpus.documents.find((doc) => doc.id === citation.sourceId)?.retrievedAt ?? '' }))
   return response
 }

@@ -1,6 +1,10 @@
-import { MIN_COVERAGE, MIN_SCORE } from './config'
+import { MIN_COVERAGE, MIN_SCORE, RETRIEVAL_MODE, VECTOR_MIN_SIMILARITY } from './config'
 import { sourceById } from '@/src/data/sources'
 import type { Chunk, RetrievedChunk } from './types'
+import { embedRetrievalQuery, getVectorIndex, rankVectorIndex } from './vector-index'
+
+export type RetrievalMode = 'vector' | 'bm25'
+export type RetrievalResult = { top: RetrievedChunk[]; topScore: number; queryCoverage: number; covered: boolean; mode: RetrievalMode }
 
 const STOP_WORDS = new Set('a an and are as at be but by for from how i in is it of on or that the this to was what when where which who why with you your do does did should may might can could will would have has had mean sec'.split(' '))
 export function terms(value: string) {
@@ -39,11 +43,24 @@ export function getQueryCoverage(query: string, chunks: RetrievedChunk[]) {
   const corpus = new Set(chunks.flatMap((chunk) => terms(chunk.text)))
   return q.filter((term) => corpus.has(term)).length / q.length
 }
-export function passesAbstainGate(query: string, chunks: RetrievedChunk[]) {
+export function passesAbstainGate(query: string, chunks: RetrievedChunk[], mode: RetrievalMode = 'bm25') {
   const outOfScope = /\b(should i (buy|invest)|which (fund|stock|bond) should i|current (price|value)|today'?s price|forecast|predict|will .* (rise|fall|return)|price of .* stock|contribution limit in canada)\b/i.test(query)
-  return !outOfScope && !!chunks.length && chunks[0].score >= MIN_SCORE && getQueryCoverage(query, chunks) >= MIN_COVERAGE
+  const relevant = mode === 'vector' ? chunks[0]?.score >= VECTOR_MIN_SIMILARITY : chunks[0]?.score >= MIN_SCORE && getQueryCoverage(query, chunks) >= MIN_COVERAGE
+  return !outOfScope && !!chunks.length && relevant
 }
-export function retrieve(query: string, chunks: Chunk[]) {
-  const top = bm25(query, chunks, 16)
-  return { top, topScore: top[0]?.score ?? 0, queryCoverage: getQueryCoverage(query, top), covered: passesAbstainGate(query, top) }
+
+export async function retrieve(query: string, chunks: Chunk[], mode: RetrievalMode = RETRIEVAL_MODE, corpusVersion?: string): Promise<RetrievalResult> {
+  if (!terms(query).length || !chunks.length) return { top: [], topScore: 0, queryCoverage: 0, covered: false, mode }
+  let top: RetrievedChunk[]
+  if (mode === 'bm25') {
+    top = bm25(query, chunks, 16)
+  } else {
+    const indexVersion = corpusVersion ?? chunks.map((chunk) => `${chunk.chunkId}:${chunk.text}`).join('|')
+    const index = await getVectorIndex(chunks, indexVersion)
+    const { modelId, embedding } = await embedRetrievalQuery(query)
+    if (index.modelId !== modelId) throw new Error('Embedding model changed while the vector index was being queried')
+    top = rankVectorIndex(embedding, index)
+  }
+  const queryCoverage = getQueryCoverage(query, top)
+  return { top, topScore: top[0]?.score ?? 0, queryCoverage, covered: passesAbstainGate(query, top, mode), mode }
 }
