@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+vi.mock('server-only', () => ({}))
 import { SOURCES } from '../data/sources'
 import { answerQuestion } from '../lib/answer'
 import { generateGroundedAnswer, runAiConnectivityTest } from '../lib/ai-provider'
@@ -65,6 +66,14 @@ afterEach(() => {
 })
 
 describe('Grounded AI provider outcomes', () => {
+  it('uses verified BM25 extracts when the configured provider cannot embed', async () => {
+    const response = await answerQuestion('What is asset allocation?', 'extractive', 'vector')
+    expect(response.status).toBe('answered')
+    expect(response.retrieval.retrievalMode).toBe('bm25')
+    expect(response.citations.length).toBeGreaterThan(0)
+    expect(response.citations.every((citation) => testChunk.text.includes(citation.quote))).toBe(true)
+  })
+
   it('keeps the existing Vercel AI Gateway path when provider is unset', async () => {
     vi.stubEnv('LLM_PROVIDER', '')
     vi.stubEnv('LLM_MODEL', 'test/provider-model')

@@ -10,6 +10,7 @@ export const maxDuration = 300
 
 const evaluationRequest = z.object({
   modes: z.array(z.enum(['extractive', 'ai'])).min(1).max(2).refine((modes) => new Set(modes).size === modes.length),
+  retrievalModes: z.array(z.enum(['vector', 'bm25'])).min(1).max(2).refine((modes) => new Set(modes).size === modes.length).optional(),
 })
 
 export async function POST(request: Request) {
@@ -31,11 +32,13 @@ export async function POST(request: Request) {
   try {
     const results = []
     for (const mode of parsed.data.modes) {
-      for (const [index, question] of EVAL_QUESTIONS.entries()) {
-        if (mode === 'ai' && index > 0) await new Promise((resolve) => setTimeout(resolve, 4_000))
-        const response = await answerQuestion(question.question, mode)
-        const score = scoreEvaluation(question, response)
-        results.push({ id: question.id, mode, expectedStatus: question.expectedStatus, response, score: mode === 'ai' && response.aiOutcome?.answerSource !== 'ai' ? { ...score, pass: false } : score })
+      for (const retrievalMode of parsed.data.retrievalModes ?? ['vector']) {
+        for (const [index, question] of EVAL_QUESTIONS.entries()) {
+          if (mode === 'ai' && index > 0) await new Promise((resolve) => setTimeout(resolve, 4_000))
+          const response = await answerQuestion(question.question, mode, retrievalMode)
+          const score = scoreEvaluation(question, response)
+          results.push({ id: question.id, mode, retrievalMode, retrievalModeUsed: response.retrieval.retrievalMode ?? retrievalMode, expectedStatus: question.expectedStatus, response, score: mode === 'ai' && response.aiOutcome?.answerSource !== 'ai' ? { ...score, pass: false } : score })
+        }
       }
     }
     const aiResults = results.filter((result) => result.mode === 'ai')
